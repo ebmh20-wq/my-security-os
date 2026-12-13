@@ -1,4 +1,4 @@
-name: Build Security OS
+name: Build IMIMS
 
 on:
   workflow_dispatch:
@@ -19,12 +19,21 @@ jobs:
           mkdir /build && cd /build
           lb config --distribution trixie \
             --debian-installer live \
-            --archive-areas "main contrib non-free-firmware"
+            --archive-areas "main contrib non-free-firmware" \
+            --image-name imims --iso-volume IMIMS \
+            --bootappend-live "boot=live components hostname=imims username=imims"
 
-          cat > config/package-lists/security.list.chroot <<'EOF'
+          cat > config/package-lists/imims.list.chroot <<'EOF'
           task-xfce-desktop
           firmware-linux
           firmware-iwlwifi
+          arc-theme
+          papirus-icon-theme
+          conky-all
+          librsvg2-common
+          x11-xserver-utils
+          fonts-jetbrains-mono
+          fonts-noto-core
           nmap
           wireshark
           tcpdump
@@ -38,17 +47,89 @@ jobs:
           firejail
           suricata
           clamav
+          unattended-upgrades
           EOF
 
-          # تفعيل الجدار الناري تلقائياً
+          I=config/includes.chroot
+          mkdir -p $I/usr/share/backgrounds $I/etc/conky $I/etc/xdg/autostart $I/usr/local/bin $I/etc/sysctl.d
+
+          # الخلفية
+          cat > $I/usr/share/backgrounds/imims.svg <<'EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080">
+          <rect width="1920" height="1080" fill="#050814"/>
+          <g fill="none" stroke="#00e5ff">
+          <circle cx="960" cy="540" r="260" stroke-width="3"/>
+          <circle cx="960" cy="540" r="330" stroke-dasharray="4 18" stroke-width="8"/>
+          <circle cx="960" cy="540" r="420" opacity="0.25"/>
+          </g>
+          <text x="960" y="565" font-family="monospace" font-size="96" letter-spacing="14" text-anchor="middle" fill="#fff">IMIMS</text>
+          <text x="960" y="630" font-family="monospace" font-size="28" text-anchor="middle" fill="#00e5ff">2150</text>
+          </svg>
+          EOF
+
+          # لوحة المعلومات الحية
+          cat > $I/etc/conky/imims.conf <<'EOF'
+          conky.config = {
+            alignment = 'top_right', gap_x = 30, gap_y = 60,
+            own_window = true, own_window_type = 'desktop',
+            own_window_transparent = true, double_buffer = true,
+            use_xft = true, font = 'JetBrains Mono:size=11',
+            default_color = '00e5ff', update_interval = 2,
+          }
+          conky.text = [[
+          IMIMS // SYSTEM CORE
+          ${hr}
+          TIME  ${time %H:%M:%S}
+          CPU   ${cpu}% ${cpubar}
+          RAM   ${memperc}% ${membar}
+          DISK  ${fs_used_perc /}% ${fs_bar /}
+          UP    ${uptime_short}
+          ]]
+          EOF
+
+          cat > $I/usr/local/bin/imims-ui <<'EOF'
+          #!/bin/sh
+          sleep 3
+          xfconf-query -c xsettings -p /Net/ThemeName -n -t string -s Arc-Dark
+          xfconf-query -c xsettings -p /Net/IconThemeName -n -t string -s Papirus-Dark
+          xfconf-query -c xfwm4 -p /general/theme -n -t string -s Arc-Dark
+          for m in $(xrandr | awk '/ connected/{print $1}'); do
+            p=/backdrop/screen0/monitor$m/workspace0
+            xfconf-query -c xfce4-desktop -p $p/last-image -n -t string -s /usr/share/backgrounds/imims.svg
+            xfconf-query -c xfce4-desktop -p $p/image-style -n -t int -s 5
+          done
+          conky -c /etc/conky/imims.conf &
+          EOF
+          chmod +x $I/usr/local/bin/imims-ui
+
+          cat > $I/etc/xdg/autostart/imims.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=IMIMS UI
+          Exec=/usr/local/bin/imims-ui
+          OnlyShowIn=XFCE;
+          EOF
+
+          # التحصين
+          cat > $I/etc/sysctl.d/99-imims.conf <<'EOF'
+          kernel.kptr_restrict=2
+          kernel.dmesg_restrict=1
+          kernel.yama.ptrace_scope=1
+          net.ipv4.tcp_syncookies=1
+          net.ipv4.conf.all.accept_redirects=0
+          net.ipv4.conf.all.send_redirects=0
+          net.ipv6.conf.all.accept_redirects=0
+          EOF
+
           mkdir -p config/hooks/normal
-          cat > config/hooks/normal/0100-harden.hook.chroot <<'EOF'
+          cat > config/hooks/normal/0100-imims.hook.chroot <<'EOF'
           #!/bin/sh
           set -e
           sed -i 's/^ENABLED=.*/ENABLED=yes/' /etc/ufw/ufw.conf
           systemctl enable ufw
+          sed -i 's/^PRETTY_NAME=.*/PRETTY_NAME="IMIMS 1.0"/' /usr/lib/os-release
           EOF
-          chmod +x config/hooks/normal/0100-harden.hook.chroot
+          chmod +x config/hooks/normal/0100-imims.hook.chroot
 
           lb build
           mkdir -p "$GITHUB_WORKSPACE/out"
@@ -58,8 +139,7 @@ jobs:
       - name: Upload ISO
         uses: actions/upload-artifact@v4
         with:
-          name: security-os-iso
+          name: imims-iso
           path: out/
           compression-level: 0
           retention-days: 7
-          
