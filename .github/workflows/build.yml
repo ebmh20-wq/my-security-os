@@ -30,6 +30,7 @@ jobs:
           arc-theme
           papirus-icon-theme
           conky-all
+          zenity
           librsvg2-common
           x11-xserver-utils
           fonts-jetbrains-mono
@@ -86,8 +87,7 @@ jobs:
           UP    ${uptime_short}
           ]]
           EOF
-
-          cat > $I/usr/local/bin/imims-ui <<'EOF'
+                    cat > $I/usr/local/bin/imims-ui <<'EOF'
           #!/bin/sh
           sleep 3
           xfconf-query -c xsettings -p /Net/ThemeName -n -t string -s Arc-Dark
@@ -110,36 +110,70 @@ jobs:
           OnlyShowIn=XFCE;
           EOF
 
-          # التحصين
-          cat > $I/etc/sysctl.d/99-imims.conf <<'EOF'
-          kernel.kptr_restrict=2
-          kernel.dmesg_restrict=1
-          kernel.yama.ptrace_scope=1
-          net.ipv4.tcp_syncookies=1
-          net.ipv4.conf.all.accept_redirects=0
-          net.ipv4.conf.all.send_redirects=0
-          net.ipv6.conf.all.accept_redirects=0
+          # شاشة الدخول
+          mkdir -p $I/etc/lightdm/lightdm-gtk-greeter.conf.d $I/usr/share/applications
+          cat > $I/etc/lightdm/lightdm-gtk-greeter.conf.d/99-imims.conf <<'EOF'
+          [greeter]
+          background=/usr/share/backgrounds/imims.svg
+          theme-name=Arc-Dark
+          icon-theme-name=Papirus-Dark
           EOF
 
-          mkdir -p config/hooks/normal
-          cat > config/hooks/normal/0100-imims.hook.chroot <<'EOF'
+          # مركز الأمان
+          cat > $I/usr/local/bin/imims-center <<'EOF'
           #!/bin/sh
-          set -e
-          sed -i 's/^ENABLED=.*/ENABLED=yes/' /etc/ufw/ufw.conf
-          systemctl enable ufw
-          sed -i 's/^PRETTY_NAME=.*/PRETTY_NAME="IMIMS 1.0"/' /usr/lib/os-release
+          c=$(zenity --list --title="IMIMS Security Center" --width=420 --height=300 \
+            --column="الإجراء" "فحص أمني للنظام" "تحديث النظام" "حالة الجدار الناري") || exit 0
+          case "$c" in
+            "فحص أمني للنظام") cmd="sudo lynis audit system" ;;
+            "تحديث النظام") cmd="sudo apt update && sudo apt upgrade" ;;
+            "حالة الجدار الناري") cmd="sudo ufw status verbose" ;;
+            *) exit 0 ;;
+          esac
+          exec xfce4-terminal --hold -x sh -c "$cmd"
           EOF
-          chmod +x config/hooks/normal/0100-imims.hook.chroot
+          chmod +x $I/usr/local/bin/imims-center
 
-          lb build
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          mv *.iso "$GITHUB_WORKSPACE/out/"
-          cd "$GITHUB_WORKSPACE/out" && sha256sum *.iso > SHA256SUMS
+          cat > $I/usr/share/applications/imims-center.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=IMIMS Security Center
+          Exec=/usr/local/bin/imims-center
+          Icon=security-high
+          Categories=System;
+          EOF
 
-      - name: Upload ISO
-        uses: actions/upload-artifact@v4
-        with:
-          name: imims-iso
-          path: out/
-          compression-level: 0
-          retention-days: 7
+          # موجه أوامر IMIMS
+          cat > $I/usr/local/bin/imims-console <<'EOF'
+          #!/bin/bash
+          say(){ printf '\033[1;36m'; while IFS= read -r -n1 ch; do printf '%s' "${ch:-$'\n'}"; sleep 0.02; done <<<"$1"; printf '\033[0m'; }
+          clear
+          say "IMIMS CORE ONLINE. Welcome, $USER."
+          say "Type 'help' to see commands."
+          while read -r -p "IMIMS> " c; do
+            case "$c" in
+              help) say "status | network | scan | firewall | update | files | clear | exit" ;;
+              status) say "$(uptime -p)"; free -h; df -h / ;;
+              network) ip -br address ;;
+              scan) sudo lynis audit system --quick ;;
+              firewall) sudo ufw status verbose ;;
+              update) sudo apt update && sudo apt upgrade ;;
+              files) thunar "$HOME" >/dev/null 2>&1 & ;;
+              clear) clear ;;
+              exit) say "Goodbye."; break ;;
+              "") ;;
+              *) say "Unknown command. Type 'help'." ;;
+            esac
+          done
+          EOF
+          chmod +x $I/usr/local/bin/imims-console
+
+          cat > $I/etc/xdg/autostart/imims-console.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=IMIMS Console
+          Exec=xfce4-terminal --maximize --title=IMIMS -x /usr/local/bin/imims-console
+          OnlyShowIn=XFCE;
+          EOF
+
+          # التحصين
