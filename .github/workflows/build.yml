@@ -1,0 +1,65 @@
+name: Build Security OS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    container:
+      image: debian:trixie
+      options: --privileged
+    steps:
+      - name: Install live-build
+        run: apt-get update && apt-get install -y live-build
+
+      - name: Build ISO
+        run: |
+          mkdir /build && cd /build
+          lb config --distribution trixie \
+            --debian-installer live \
+            --archive-areas "main contrib non-free-firmware"
+
+          cat > config/package-lists/security.list.chroot <<'EOF'
+          task-xfce-desktop
+          firmware-linux
+          firmware-iwlwifi
+          nmap
+          wireshark
+          tcpdump
+          aircrack-ng
+          john
+          hashcat
+          sqlmap
+          lynis
+          ufw
+          apparmor-utils
+          firejail
+          suricata
+          clamav
+          EOF
+
+          # تفعيل الجدار الناري تلقائياً
+          mkdir -p config/hooks/normal
+          cat > config/hooks/normal/0100-harden.hook.chroot <<'EOF'
+          #!/bin/sh
+          set -e
+          sed -i 's/^ENABLED=.*/ENABLED=yes/' /etc/ufw/ufw.conf
+          systemctl enable ufw
+          EOF
+          chmod +x config/hooks/normal/0100-harden.hook.chroot
+
+          lb build
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          mv *.iso "$GITHUB_WORKSPACE/out/"
+          cd "$GITHUB_WORKSPACE/out" && sha256sum *.iso > SHA256SUMS
+
+      - name: Upload ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-os-iso
+          path: out/
+          compression-level: 0
+          retention-days: 7
+          
