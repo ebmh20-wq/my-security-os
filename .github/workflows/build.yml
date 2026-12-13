@@ -31,6 +31,8 @@ jobs:
           papirus-icon-theme
           conky-all
           zenity
+          curl
+          zstd
           librsvg2-common
           x11-xserver-utils
           fonts-jetbrains-mono
@@ -152,7 +154,8 @@ jobs:
           say "Type 'help' to see commands."
           while read -r -p "IMIMS> " c; do
             case "$c" in
-              help) say "status | network | scan | firewall | update | files | clear | exit" ;;
+              help) say "ai | status | network | scan | firewall | update | files | clear | exit" ;;
+              ai) imims-ai || say "AI failed. Check your internet connection." ;;
               status) say "$(uptime -p)"; free -h; df -h / ;;
               network) ip -br address ;;
               scan) sudo lynis audit system --quick ;;
@@ -176,4 +179,60 @@ jobs:
           OnlyShowIn=XFCE;
           EOF
 
+          # المساعد الذكي (يُنزَّل عند أول استخدام)
+          cat > $I/usr/local/bin/imims-ai <<'EOF'
+          #!/bin/bash
+          set -e
+          if ! command -v ollama >/dev/null; then
+            read -r -p "First run: download about 3 GB or more. Continue? [y/N] " a
+            [ "$a" = y ] || exit 0
+            t=$(mktemp)
+            curl -fsSL https://ollama.com/install.sh -o "$t"
+            sh "$t"
+            sleep 5
+          fi
+          if ! ollama show imims >/dev/null 2>&1; then
+            ollama pull qwen2.5:3b
+            f=$(mktemp)
+            printf 'FROM qwen2.5:3b\nSYSTEM "You are IMIMS, the calm and concise AI core of the IMIMS operating system. Help the user with Linux and defensive security. You cannot run commands yourself."\n' > "$f"
+            ollama create imims -f "$f"
+          fi
+          echo "IMIMS AI online. Type /bye to return."
+          ollama run imims
+          EOF
+          chmod +x $I/usr/local/bin/imims-ai
+
           # التحصين
+          cat > $I/etc/sysctl.d/99-imims.conf <<'EOF'
+          kernel.kptr_restrict=2
+          kernel.dmesg_restrict=1
+          kernel.yama.ptrace_scope=1
+          net.ipv4.tcp_syncookies=1
+          net.ipv4.conf.all.accept_redirects=0
+          net.ipv4.conf.all.send_redirects=0
+          net.ipv6.conf.all.accept_redirects=0
+          EOF
+
+          mkdir -p config/hooks/normal
+          cat > config/hooks/normal/0100-imims.hook.chroot <<'EOF'
+          #!/bin/sh
+          set -e
+          sed -i 's/^ENABLED=.*/ENABLED=yes/' /etc/ufw/ufw.conf
+          systemctl enable ufw
+          sed -i 's/^PRETTY_NAME=.*/PRETTY_NAME="IMIMS 1.0"/' /usr/lib/os-release
+          EOF
+          chmod +x config/hooks/normal/0100-imims.hook.chroot
+
+          lb build
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          mv *.iso "$GITHUB_WORKSPACE/out/"
+          cd "$GITHUB_WORKSPACE/out" && sha256sum *.iso > SHA256SUMS
+
+      - name: Upload ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: imims-iso
+          path: out/
+          compression-level: 0
+          retention-days: 7
+          
